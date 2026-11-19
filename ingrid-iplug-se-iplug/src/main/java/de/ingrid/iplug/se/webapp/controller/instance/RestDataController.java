@@ -22,6 +22,7 @@
  */
 package de.ingrid.iplug.se.webapp.controller.instance;
 
+import co.elastic.clients.json.JsonData;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import de.ingrid.admin.Config;
@@ -96,6 +97,8 @@ public class RestDataController extends InstanceController {
 	private NutchController nutchController;
 
 	private IIndexManager indexManager;
+	private final IndexManager elasticIndexManager;
+	private final ElasticConfig elasticConfig;
 
 	@Autowired
 	private Config baseConfig;
@@ -113,6 +116,8 @@ public class RestDataController extends InstanceController {
 
 	@Autowired
 	public RestDataController(IndexManager indexManager, IBusIndexManager iBusIndexManager, ElasticConfig elasticConfig, InMemoryUserDetailsManager userDetailsManager) {
+		this.elasticIndexManager = indexManager;
+		this.elasticConfig = elasticConfig;
 		this.indexManager = elasticConfig.esCommunicationThroughIBus ? iBusIndexManager : indexManager;
 		this.userDetailsManager = userDetailsManager;
 		addAdminUsers();
@@ -464,8 +469,12 @@ public class RestDataController extends InstanceController {
             return null;
         }
 
-        // activate/deactivate instance via iBus
-		toggleIndexInIBus(name, "on".equals(value));
+		boolean activate = "on".equals(value);
+		if (elasticConfig.esCommunicationThroughIBus) {
+			toggleIndexInIBus(name, activate);
+		} else {
+			toggleIndexInElasticsearch(name, activate);
+		}
 
 		return generateOkResponse();
 	}
@@ -481,6 +490,27 @@ public class RestDataController extends InstanceController {
 			ingridCall.setMethod("deactivateIndex");
 		}
 		_communicationInterface.getIBus().call(ingridCall);
+	}
+
+	private void toggleIndexInElasticsearch(String name, boolean activate) throws Exception {
+		String metaIndex = "ingrid_meta";
+		if (!elasticIndexManager.indexExists(metaIndex)) {
+			LOG.warn("Cannot update active state: index " + metaIndex + " does not exist");
+			return;
+		}
+
+		String indexId = SEIPlug.baseConfig.uuid + "=>" + SEIPlug.baseConfig.index + "_" + name;
+		Long matched = elasticIndexManager.getClient().updateByQuery(update -> update
+				.index(metaIndex)
+				.query(query -> query.term(term -> term.field("indexId").value(value -> value.stringValue(indexId))))
+				.script(script -> script
+						.source(source -> source.scriptString("ctx._source.active = params.active"))
+						.params("active", JsonData.of(activate)))
+				.refresh(true))
+			.total();
+		if (matched == null || matched == 0) {
+			LOG.warn("Cannot update active state: no ingrid_meta document found for indexId " + indexId);
+		}
 	}
 
 	@RequestMapping(value = "/instance/{id}", method = RequestMethod.DELETE)
