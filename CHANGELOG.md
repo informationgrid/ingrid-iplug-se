@@ -1,3 +1,10 @@
+# Changelog
+
+## 8.5.3 (10.12.2026)
+
+### Features
+
+* [SECURITY ISSUE] Tomcat - CVE-2026-101356 - HTTP2 (#9671)
 
 ## 8.5.0 (06.10.2026)
 
